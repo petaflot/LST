@@ -7,7 +7,7 @@ import pendulum
 from datetime import timedelta
 from astral import Observer
 from astral.sun import sun as Sun
-import time
+from time import time as time_time, sleep as time_sleep
 
 #import numpy as np
 #try:
@@ -15,6 +15,9 @@ import time
 #except ImportError as e:
 #	from sys import stderr
 #	print(f"{e}: package 'numpy-quaternion' is required", file=stderr)
+
+class UpdateRequiredError(Exception):
+	""" LST timezone instance was never updated """
 
 class TimezoneLockedError(Exception):
 	"""
@@ -31,7 +34,12 @@ class RedundantCall(Exception):
 class LST(pendulum.Timezone):
 	user_events = []
 	update_timedelta = timedelta(hours=3)
+	# refresh() recomputes at most this often
+	recompute_interval = timedelta(hours=6)
+	# when offsets and sun times were last computed (or when that was last attempted)
+	last_update = None
 	_update_interval = None
+
 	def __init__(self, pos_update_func):
 		"""
 			A timezone that has its UTC offset set so that the sun is at its zenith when it is noon, based on the current
@@ -141,7 +149,7 @@ class LST(pendulum.Timezone):
 			returns a datetime object in LST timezone
 		"""
 		if tz is None:
-			lst = LST(((self.where.name, self.where.region), (self.where.latitude, self.where.longitude), self.where.altitude))
+			lst = LST((self.location, (self.where.latitude, self.where.longitude), self.where.elevation))
 			return pendulum.datetime( year, month, day, hour, minute, second, microsecond, tz=None).replace(tzinfo=lst)
 		else:
 			dt = pendulum.datetime( year, month, day, hour, minute, second, microsecond, tz=tz)
@@ -183,7 +191,8 @@ class LST(pendulum.Timezone):
 	
 	@property
 	def name(self):
-		return '/'.join([self.where.region, self.where.name])
+		print(dir(self.where))
+		return '/'.join(self.location)
 
 	# err... what does this no anyway? same for clear_cache...
 	#no_cache(key) class method of pendulum.tz.timezone.Timezone
@@ -208,7 +217,10 @@ class LST(pendulum.Timezone):
 		"""
 			returns a datetime object with a copy of the current timezone (locked) for "now"
 		"""
-		now = (pendulum.now().utcnow()+self._noon_offset)
+		try:
+			now = (pendulum.now().utcnow()+self._noon_offset)
+		except AttributeError:
+			raise UpdateRequiredError
 		if self._update_interval is False:
 			return now.replace(tzinfo=self)
 		else:
@@ -249,8 +261,8 @@ class LST(pendulum.Timezone):
 		#self.pos.normalized()	# TODO normalize so that altitude changes are negligible
 			
 		# local noon offset relative to UTC
-		now = pendulum.now()
-		# TODO sun yesterday! this can matter.. 
+		self.last_update = now = pendulum.now()
+		# TODO sun yesterday! this can matter..
 		sun_tomorrow = Sun(self.where, date=now+timedelta(days=1))
 		sun_today = Sun(self.where, date=now)
 
@@ -269,7 +281,30 @@ class LST(pendulum.Timezone):
 			self.duplicate_event_names.extend([k for k in events.keys() if k in self.event_times.keys()])
 			self.event_times |= events
 
-	
+	def refresh(self):
+		"""
+			update offsets and sun times if they are older than self.recompute_interval, otherwise do nothing ; returns
+			True if they were recomputed. Cheap, can be called as often as you like.
+
+			Unlike update() this also works if the timezone is locked: solar noon drifts by up to 30[s] a day even if
+			the position doesn't change. The timezone remains locked afterwards.
+
+			NOTE: existing datetime objects in this timezone follow the new offset but may keep their old hash: don't rely
+			on finding them in a set or dict after a refresh.
+		"""
+		if self.last_update is not None and pendulum.now()-self.last_update < self.recompute_interval:
+			return False
+
+		locked = self._update_interval is False
+		if locked:
+			self._update_interval = None
+		try:
+			self.update()
+		finally:
+			if locked:
+				self._update_interval = False
+		return True
+
 	def schedule_updates(self):
 		"""
 			schedule position updates
@@ -279,7 +314,7 @@ class LST(pendulum.Timezone):
 		import sched
 	
 		while True:
-			self.S = sched.scheduler(time.time, time.sleep)
+			self.S = sched.scheduler(time_time, time_sleep)
 
 			# TODO use timedelta? fixed interval (ie. "at the minute", "at the hour", etc. -> round and increment) ?
 			match self.update_interval:

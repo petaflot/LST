@@ -1,6 +1,5 @@
 #!/usr/sbin/env python
 # vim: noet ts=4 number
-
 """
 	The Times of the Beginning and End of the Five Daily Prayers
 
@@ -19,9 +18,11 @@
 	Isha (Night Prayer):
 		From the disappearance of the red twilight glow until the middle of the night.
 """
+
 try:
 	from adhanpy import PrayerTimes
 except ImportError:
+	from sys import stderr
 	print("package 'adhanpy' is not installed, PrayerTimes will be disabled", file=stderr)
 	def prayertimes():
 		return {}
