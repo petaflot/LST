@@ -6,7 +6,7 @@
 import pendulum
 from datetime import timedelta
 from astral import Observer
-from astral.sun import sun as Sun
+from astral.sun import noon as Noon, sun as Sun
 from time import time as time_time, sleep as time_sleep
 
 #import numpy as np
@@ -262,12 +262,13 @@ class LST(pendulum.Timezone):
 			
 		# local noon offset relative to UTC
 		self.last_update = now = pendulum.now()
+		# NOTE this comes first because it always works: there's no sunrise or dusk (ValueError) on some days at high latitudes
+		noon = Noon(self.where, date=now)
+		self._noon_offset = timedelta(seconds = (12-noon.hour)*3600-(noon.minute*60)-noon.second, microseconds=-noon.microsecond)
+
 		# TODO sun yesterday! this can matter..
 		sun_tomorrow = Sun(self.where, date=now+timedelta(days=1))
 		sun_today = Sun(self.where, date=now)
-
-		noon = sun_today['noon']
-		self._noon_offset = timedelta(seconds = (12-noon.hour)*3600-(noon.minute*60)-noon.second, microseconds=-noon.microsecond)
 		# deleting obsolete events
 		delete = [name for name, dt in sun_today.items() if dt < now-self.update_timedelta]
 		for name in delete:
@@ -294,16 +295,30 @@ class LST(pendulum.Timezone):
 		"""
 		if self.last_update is not None and pendulum.now()-self.last_update < self.recompute_interval:
 			return False
+		self._update_unlocked()
+		return True
 
+	def move(self, pos):
+		"""
+			we are somewhere else now ; pos is a tuple, the same as for update(). Also works if the timezone is locked, it
+			remains so.
+
+			Raises ValueError if there's no sunrise, dusk, etc. there today: the position and offset are updated, but
+			self.sun is still the previous one.
+
+			NOTE: what refresh() says about existing datetime objects also applies here
+		"""
+		self._update_unlocked(pos)
+
+	def _update_unlocked(self, pos=None):
 		locked = self._update_interval is False
 		if locked:
 			self._update_interval = None
 		try:
-			self.update()
+			self.update(pos)
 		finally:
 			if locked:
 				self._update_interval = False
-		return True
 
 	def schedule_updates(self):
 		"""
