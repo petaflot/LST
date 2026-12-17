@@ -10,6 +10,3 @@ Its property is that it relies on astronomical calculations based on the
 current longitude to compute the time in such a way that *twelve o'clock* (or
 *noon*) always happens when the sun is a its zenith (shortest possible daytime
 shadow) and adjust the UTC offset accordingly.
-
-There are provisions to dynamically update events that rely on the geographical
-position (Muslim prayer times are an example of this, see `examples.py`).
