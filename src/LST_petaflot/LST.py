@@ -4,6 +4,7 @@
 	LST: "Local Solar Time" timezone implementation
 """
 import pendulum
+from dataclasses import dataclass
 from datetime import timedelta
 from astral import Observer
 from astral.sun import noon as Noon, sun as Sun
@@ -31,8 +32,29 @@ class RedundantCall(Exception):
 	"""
 
 
+@dataclass
+class Place(Observer):
+	"""
+		an astral.Observer that knows what it's called. All of it always has a value: that's Stonehenge as long as nothing else is known
+	"""
+	latitude: float = 51.178882
+	longitude: float = -1.826215
+	elevation: float = 102.
+	name: str = 'Stonehenge'
+	region: str = 'Wiltshire, England'
+
+	@property
+	def altitude(self):
+		return self.elevation
+
+
 class LST(pendulum.Timezone):
 	user_events = []
+	# where we are, see Place. NOTE they are replaced and never changed, all instances begin with these
+	where = Place()
+	location = where.name, where.region
+	# see __init__(), None if the position was given as a tuple
+	_pos_update_func = None
 	update_timedelta = timedelta(hours=3)
 	# refresh() recomputes at most this often
 	recompute_interval = timedelta(hours=6)
@@ -58,9 +80,8 @@ class LST(pendulum.Timezone):
 		"""
 		if type(pos_update_func) is tuple:
 			location_info, lat_long, altitude = pos_update_func
-			#self.where = LocationInfo(*location_info, 'UTC', *lat_long)
 			self.location = location_info
-			self.where = Observer(*lat_long, altitude)
+			self.where = Place(*lat_long, altitude, *location_info)
 		else:
 			self._pos_update_func = pos_update_func
 			self.update()
@@ -83,23 +104,23 @@ class LST(pendulum.Timezone):
 
 	@property
 	def latitude(self):
-		return self._where.latitude
+		return self.where.latitude
 
 	@property
 	def longitude(self):
-		return self._where.longitude
+		return self.where.longitude
 
 	@property
 	def lat_long(self):
-		return self._where.latitude, self._where.longitude
+		return self.where.latitude, self.where.longitude
 
 	@lat_long.setter
 	def lat_long(self, lat_long):
-		self._where.latitude, self._where.longitude = lat_long
+		self.where = Place(*lat_long, self.where.elevation, *self.location)
 
 	@property
 	def altitude(self):
-		return self._altitude
+		return self.where.altitude
 
 	@altitude.setter
 	def altitude(self, alt=None):
@@ -108,7 +129,7 @@ class LST(pendulum.Timezone):
 			raise NotImplementedError("Please provide AMSL altitude")
 		else:
 			# NOTE: might want to check for validity..
-			self._altitude = alt
+			self.where = Place(*self.lat_long, alt, *self.location)
 
 	@property
 	def update_interval(self):
@@ -191,7 +212,6 @@ class LST(pendulum.Timezone):
 	
 	@property
 	def name(self):
-		print(dir(self.where))
 		return '/'.join(self.location)
 
 	# err... what does this no anyway? same for clear_cache...
@@ -244,16 +264,17 @@ class LST(pendulum.Timezone):
 			raise TimezoneLockedError
 
 		if pos is None:
-			try:
-				location_info, lat_long, altitude = self._pos_update_func()
-				self.where = Observer(*lat_long, altitude)
-				self.location = location_info
-			except AttributeError:
+			# NOTE not "except AttributeError": the timezone would be locked by any mistake in that function
+			if self._pos_update_func is None:
 				# location was passed as a tuple (not a function), we only allow one update)
 				self.update_interval = False
+			else:
+				location_info, lat_long, altitude = self._pos_update_func()
+				self.where = Place(*lat_long, altitude, *location_info)
+				self.location = location_info
 		else:
 			location_info, lat_long, altitude = pos
-			self.where = Observer(*lat_long, altitude)
+			self.where = Place(*lat_long, altitude, *location_info)
 			self.location = location_info
 
 		# TODO only update self.sun if position changed significantly (see self.pos quaternion above), or day changed
